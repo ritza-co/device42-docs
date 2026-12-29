@@ -2,66 +2,230 @@
 title: "Using APIs for Custom Autodiscovery"
 sidebar_position: 34
 ---
-If you need discovery methods that are not provided by Device42, you can create your own discovery tools that use Device42 APIs to load data into a Device42 instance.
 
-This page lists the available sample scripts and walks through an example using IronPython.
+import ThemedImage from '@theme/ThemedImage'
+import useBaseUrl from '@docusaurus/useBaseUrl'
 
-Device42 provides several [sample scripts](https://github.com/device42/Device42-AutoDiscovery-Scripts) you can use as a basis for custom discovery tools, including the following:
+If you need discovery methods that are not provided by Device42, you can create your own discovery tools that use [Device42 APIs](https://api.device42.com/) to load data into a Device42 instance.
 
-- `api-sample.py`: This script runs against a single Windows server and uploads info to the Device42 appliance.
-- `ad-sample.py`: This script runs against Active Directory computers, servers, or a list of IP addresses, and uploads discovered systems info to the Device42 appliance.
-- `d42_api_linux_upload_sample_script.py`: This script runs on a single *nix system and uploads info to the Device42 appliance.
-- `sample-script-facter-facts-to-d42.py`: This script runs on a Puppet master and uploads nodes info from Facter fact files to the Device42 appliance.
-- `d42_api_solaris_sample_script.py`: This script runs on an individual Solaris system and uploads info to the Device42 appliance.
-- `linux_auto_dics_multi.py`: This script runs on a *nix system with Paramiko to get inventory using SSH from an IP range, and uploads to the Device42 appliance.
-- `winservice.py`: This script runs against Active Directory computers, servers, or a list of IP addresses, and uploads discovered services as application components to the Device42 appliance.
+This guide shows you how to upload the details of a Windows machine to Device42 with a PowerShell script. You can use any programming language that calls RESTful APIs.
 
-All these scripts are written in Python, but you can use any programming language that calls RESTful APIs.
+## Prerequisites
 
-The remainder of this page demonstrates how to use one of these scripts. The example uses IronPython, as it is simple to install. You can drop the executables into a folder and run them as long as you have the .NET 4 framework installed.
+You need the following:
 
-## Install IronPython Binaries
+- A Windows machine with Windows PowerShell 5.1, which Windows 10 and Windows 11 include.
+- HTTPS access from the Windows machine to your Device42 instance.
+- The credentials for an administrator user with login access to the Device42 instance.
 
-You need the following software to follow along with this example:
+## Create the Sample Script
 
-- [IronPython](https://ironpython.net/download/)
-- The [.NET Framework 4](https://www.microsoft.com/en-us/download/details.aspx?id=17851)
-- PowerShell version 1 or 2 (preferred)
-- Device42 [sample scripts](https://github.com/device42/Device42-AutoDiscovery-Scripts) (the latest versions are under the `src` folder)
+When you run the sample script, it collects details about the Windows machine and sends them to three Device42 API endpoints:
 
-After installing PowerShell and the .NET Framework 4, download the installer or binaries for IronPython. The binaries are recommended, as you can unzip the folder and start using them right away.
+- **Device:** A `POST` request to `/api/1.0/devices/` adds or updates the device with its name, memory, CPU, and operating system details. The script sets the device type to `virtual` for virtual machines. For physical machines, it adds the manufacturer, hardware model, and serial number.
+- **IP addresses:** A `POST` request to `/api/1.0/ips/` adds or updates each IP address of the machine, with the MAC address and the network adapter name as the label.
+- **Custom field:** A `PUT` request to `/api/1.0/device/custom_field/` saves the Windows domain or workgroup name in a custom field named `Domain`.
 
-![1. Install IronPython](/assets/images/install_ironpython.png)
+On the Windows machine, create a file named `d42-windows-upload.ps1` and paste the following script into it:
 
-## Download the Sample Script (`api-sample.py`)
+<details>
+  <summary>Click to expand the code block</summary>
 
-Download the [latest script](https://github.com/device42/Device42-AutoDiscovery-Scripts/tree/master/src).
+```powershell
+<#
+Sample script: collect details about this Windows machine and upload them
+to Device42 with the REST API.
 
-![2. Download the sample script (api-sample.py)](/assets/images/autodiscovery-scripts-download-raw.png)
+Uses these endpoints:
+  POST /api/1.0/devices/              add or update the device
+  POST /api/1.0/ips/                  add or update each IP address
+  PUT  /api/1.0/device/custom_field/  set the "Domain" custom field
 
-Click on the script file to open it, then click the download button and save the file in the same folder as the unzipped binaries for IronPython.
+Tested with Windows PowerShell 5.1, which Windows 10 and Windows 11 include.
 
-## Prepare the Sample Script for Your Environment
+Example:
+  .\d42-windows-upload.ps1 -BaseUrl https://d42.example.com -User admin
+#>
+param(
+    # Device42 URL with no trailing slash
+    [Parameter(Mandatory = $true)]
+    [string]$BaseUrl,
 
-Open the script and locate the following sections:
+    # Device42 user with permission to add devices
+    [Parameter(Mandatory = $true)]
+    [string]$User,
 
-- `BASE_URL=`
-- `API_DEVICE_URL=BASE_URL+`
-- `API_IP_URL    =BASE_URL+`
-- `USER    =`
-- `PASSWORD=`
+    # PowerShell asks for the password when you run the script
+    [Parameter(Mandatory = $true)]
+    [securestring]$Password,
 
-![3. Get Sample Script Ready for Your Environment](/assets/images/wpid2788-3.png)
+    # Use when the appliance has a self-signed certificate
+    [switch]$SkipCertificateCheck
+)
 
-Edit the sections as follows:
+$BaseUrl = $BaseUrl.TrimEnd('/')
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-- Change the value of `BASE_URL` to the URL for the Device42 appliance. Ensure there is no trailing `/` at the end of the URL. Example: `BASE_URL='https://d42app.device42.pvt'`.
-- Change the values for `USER` and `PASSWORD` to the credentials for an administrator user with login access to the Device42 appliance.
+$pair = '{0}:{1}' -f $User, (New-Object Net.NetworkCredential('', $Password)).Password
+$headers = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair)) }
+
+$extraArgs = @{}
+if ($SkipCertificateCheck) {
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        $extraArgs['SkipCertificateCheck'] = $true
+    }
+    else {
+        Add-Type -TypeDefinition @'
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+public class TrustAllCertsPolicy : ICertificatePolicy {
+    public bool CheckValidationResult(ServicePoint sp, X509Certificate cert, WebRequest req, int problem) {
+        return true;
+    }
+}
+'@
+        [Net.ServicePointManager]::CertificatePolicy = New-Object TrustAllCertsPolicy
+    }
+}
+
+function Send-D42 {
+    param([string]$Path, [string]$Method, [hashtable]$Body)
+
+    # Do not send empty values
+    $clean = @{}
+    foreach ($key in $Body.Keys) {
+        if ($null -ne $Body[$key] -and "$($Body[$key])" -ne '') { $clean[$key] = $Body[$key] }
+    }
+
+    Write-Host "--- $Method $Path"
+    try {
+        $response = Invoke-RestMethod -Uri ($BaseUrl + $Path) -Method $Method -Headers $headers -ContentType 'application/x-www-form-urlencoded' -Body $clean @extraArgs
+        Write-Host ($response | ConvertTo-Json -Compress)
+    }
+    catch {
+        Write-Warning "Request failed: $($_.Exception.Message)"
+        if ($_.ErrorDetails.Message) { Write-Warning $_.ErrorDetails.Message }
+    }
+}
+
+# Collect the machine details
+$system = Get-CimInstance Win32_ComputerSystem
+$bios   = Get-CimInstance Win32_BIOS
+$os     = Get-CimInstance Win32_OperatingSystem
+$cpus   = @(Get-CimInstance Win32_Processor)
+
+$name = $system.Name.ToLower()
+
+$device = @{
+    name           = $name
+    memory         = [int](256 * [math]::Ceiling($system.TotalPhysicalMemory / 1MB / 256))  # MB
+    os             = $os.Caption
+    osver          = $os.CSDVersion
+    osverno        = $os.Version
+    osmanufacturer = $os.Manufacturer
+    osserial       = $os.SerialNumber
+    cpucount       = $cpus.Count
+    cpucore        = $cpus[0].NumberOfCores
+    cpupower       = $cpus[0].MaxClockSpeed  # MHz
+}
+
+$virtualVendors = 'VMware, Inc.', 'Bochs', 'KVM', 'QEMU', 'Microsoft Corporation', 'Xen', 'innotek GmbH', 'Parallels Software International Inc.'
+if ($virtualVendors -contains $system.Manufacturer.Trim()) {
+    $device['type'] = 'virtual'
+}
+else {
+    $device['manufacturer'] = $system.Manufacturer.Trim()
+    $device['hardware']     = $system.Model.Trim()
+    $device['serial_no']    = $bios.SerialNumber.Trim()
+}
+
+Send-D42 -Path '/api/1.0/devices/' -Method Post -Body $device
+
+# Upload each IP address with its MAC address
+$adapters = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True'
+foreach ($adapter in $adapters) {
+    foreach ($address in $adapter.IPAddress) {
+        if ($address -like 'fe80:*') { continue }  # skip IPv6 link-local addresses
+        Send-D42 -Path '/api/1.0/ips/' -Method Post -Body @{
+            ipaddress  = $address
+            macaddress = $adapter.MACAddress
+            label      = $adapter.Description
+            device     = $name
+        }
+    }
+}
+
+# Set the Domain custom field on the device
+Send-D42 -Path '/api/1.0/device/custom_field/' -Method Put -Body @{
+    name  = $name
+    key   = 'Domain'
+    value = $system.Domain.ToLower()
+}
+```
+
+</details>
 
 ## Run the Script
 
-From the command line, go to the folder containing the binaries for IronPython and run `ipy.exe`. Pass the script name as the argument:
+Open PowerShell in the folder that contains the script and run the following command. Replace the `-BaseUrl` value with the URL of your Device42 instance and the `-User` value with your Device42 username:
 
-![4. Running the Script](/assets/images/wpid2789-4.png)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\d42-windows-upload.ps1 -BaseUrl https://d42.example.com -User admin
+```
 
-You should see the device added in the Device42 portal with the IP and MAC address details.
+Adjust the command for your environment:
+
+- Keep the `-ExecutionPolicy Bypass` option, as Windows does not run unsigned PowerShell scripts by default. The option applies to this run only.
+- Add the `-SkipCertificateCheck` option to the end of the command if your Device42 instance uses a self-signed certificate.
+
+When PowerShell prompts you for the password, enter the password of the Device42 user.
+
+The script prints the response to each request. A `code` value of `0` means that Device42 accepted the request:
+
+<details>
+  <summary>Click to expand the code block</summary>
+
+```
+--- Post /api/1.0/devices/
+{"msg":["device added or updated",22195,"desktop-p2p5vlh",true,true],"code":0}
+--- Post /api/1.0/ips/
+{"msg":["ip added or updated",121637,"192.168.64.3",true,true],"code":0}
+--- Put /api/1.0/device/custom_field/
+{"msg":["custom key pair values added or updated",22195,"desktop-p2p5vlh",true,true],"code":0}
+```
+
+</details>
+
+If a request fails, the script prints a warning with the error from Device42. For example, a `401` error means that the username or password is incorrect.
+
+You can run the script again at any time. Device42 updates the existing device and does not create a duplicate.
+
+## View the Device in Device42
+
+Go to **Resources > All Devices** and search for the name of the Windows machine. Click the device name to see the uploaded details, including the IP addresses, the MAC address, and the `Domain` custom field.
+
+<ThemedImage
+  alt="Uploaded device details"
+  sources={{
+    light: useBaseUrl('/assets/images/using-apis-for-custom-auto-discovery/device-ip-addresses-light.png'),
+    dark: useBaseUrl('/assets/images/using-apis-for-custom-auto-discovery/device-ip-addresses-dark.png'),
+  }}
+/>
+
+## Customize the Script
+
+Use the script as a starting point for your own discovery tool. The comments in the script mark each part.
+
+- **To upload more device details:** Add a field to the `$device` table before the first `Send-D42` call. For example, `$device['tags'] = 'custom-discovery'` adds a tag to the device.
+- **To send data to another endpoint:** Call the `Send-D42` function with the endpoint path, the HTTP method, and a table of fields. The function adds your login details, removes empty values, and prints the response.
+- **To collect other details from Windows:** Use `Get-CimInstance` with another WMI class, as the script does with `Win32_ComputerSystem`.
+
+Refer to the [Device42 API documentation](https://api.device42.com/) for the endpoints and the fields that each endpoint accepts.
+
+## More Sample Scripts
+
+Device42 provides [sample scripts](https://github.com/device42/Device42-AutoDiscovery-Scripts) in Python for other systems, including Linux, Solaris, Puppet, and Active Directory. You can use them as a reference for the API calls that each type of discovery needs.
+
+:::note
+The sample scripts use Python 2 syntax and were last updated in 2018. To run them, you need Python 2, or IronPython 2.7 for the Windows scripts (`api-sample.py`, `ad-sample.py`, and `winservice.py`).
+:::
