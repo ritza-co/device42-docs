@@ -6,31 +6,13 @@ sidebar_position: 34
 import ThemedImage from '@theme/ThemedImage'
 import useBaseUrl from '@docusaurus/useBaseUrl'
 
-If you need discovery methods that are not provided by Device42, you can create your own discovery tools that use Device42 APIs to load data into a Device42 instance.
+If you need discovery methods that are not provided by Device42, you can create your own discovery tools that use [Device42 APIs](https://api.device42.com/) to load data into a Device42 instance.
 
-This page lists the available sample scripts and walks through an example that uses PowerShell on a Windows machine.
-
-Device42 provides several [sample scripts](https://github.com/device42/Device42-AutoDiscovery-Scripts) you can use as a basis for custom discovery tools, including the following:
-
-- `api-sample.py`: This script runs against a single Windows server and uploads info to the Device42 appliance.
-- `ad-sample.py`: This script runs against Active Directory computers, servers, or a list of IP addresses, and uploads discovered systems info to the Device42 appliance.
-- `d42_api_linux_upload_sample_script.py`: This script runs on a single *nix system and uploads info to the Device42 appliance.
-- `sample-script-facter-facts-to-d42.py`: This script runs on a Puppet master and uploads nodes info from Facter fact files to the Device42 appliance.
-- `d42_api_solaris_sample_script.py`: This script runs on an individual Solaris system and uploads info to the Device42 appliance.
-- `linux_auto_dics_multi.py`: This script runs on a *nix system with Paramiko to get inventory using SSH from an IP range, and uploads to the Device42 appliance.
-- `winservice.py`: This script runs against Active Directory computers, servers, or a list of IP addresses, and uploads discovered services as application components to the Device42 appliance.
-
-All these scripts are written in Python, but you can use any programming language that calls RESTful APIs.
-
-:::note
-The sample scripts use Python 2 syntax and were last updated in 2018. To run them, you need Python 2, or IronPython 2.7 for the Windows scripts (`api-sample.py`, `ad-sample.py`, and `winservice.py`).
-:::
-
-The remainder of this page demonstrates a custom discovery script. The example does the same job as `api-sample.py`, but it uses PowerShell, as Windows includes PowerShell and you don't need to install anything.
+This guide shows you how to upload the details of a Windows machine to Device42 with a PowerShell script. You can use any programming language that calls RESTful APIs.
 
 ## Prerequisites
 
-You need the following to follow along with this example:
+You need the following:
 
 - A Windows machine with Windows PowerShell 5.1, which Windows 10 and Windows 11 include.
 - HTTPS access from the Windows machine to your Device42 instance.
@@ -38,7 +20,7 @@ You need the following to follow along with this example:
 
 ## Create the Sample Script
 
-The sample script collects details about the Windows machine it runs on and sends them to Device42 in three steps:
+When you run the sample script, it collects details about the Windows machine and sends them to three Device42 API endpoints:
 
 - **Device:** A `POST` request to `/api/1.0/devices/` adds or updates the device with its name, memory, CPU, and operating system details. The script sets the device type to `virtual` for virtual machines. For physical machines, it adds the manufacturer, hardware model, and serial number.
 - **IP addresses:** A `POST` request to `/api/1.0/ips/` adds or updates each IP address of the machine, with the MAC address and the network adapter name as the label.
@@ -183,8 +165,6 @@ Send-D42 -Path '/api/1.0/device/custom_field/' -Method Put -Body @{
 
 </details>
 
-To upload other details, add fields to the request bodies in the script. See the [Device42 API documentation](https://api.device42.com/) for the fields that each endpoint accepts.
-
 ## Run the Script
 
 Open PowerShell in the folder that contains the script and run the following command. Replace the `-BaseUrl` value with the URL of your Device42 instance and the `-User` value with your Device42 username:
@@ -193,10 +173,10 @@ Open PowerShell in the folder that contains the script and run the following com
 powershell -ExecutionPolicy Bypass -File .\d42-windows-upload.ps1 -BaseUrl https://d42.example.com -User admin
 ```
 
-Note the following about the command:
+Adjust the command for your environment:
 
-- By default, Windows does not run unsigned PowerShell scripts. The `-ExecutionPolicy Bypass` option allows the script for this run only.
-- If your Device42 instance uses a self-signed certificate, add the `-SkipCertificateCheck` option to the end of the command.
+- Keep the `-ExecutionPolicy Bypass` option, as Windows does not run unsigned PowerShell scripts by default. The option applies to this run only.
+- Add the `-SkipCertificateCheck` option to the end of the command if your Device42 instance uses a self-signed certificate.
 
 When PowerShell prompts you for the password, enter the password of the Device42 user.
 
@@ -231,3 +211,21 @@ Go to **Resources > All Devices** and search for the name of the Windows machine
     dark: useBaseUrl('/assets/images/using-apis-for-custom-auto-discovery/device-ip-addresses-dark.png'),
   }}
 />
+
+## Customize the Script
+
+Use the script as a starting point for your own discovery tool. The comments in the script mark each part.
+
+- **To upload more device details:** Add a field to the `$device` table before the first `Send-D42` call. For example, `$device['tags'] = 'custom-discovery'` adds a tag to the device.
+- **To send data to another endpoint:** Call the `Send-D42` function with the endpoint path, the HTTP method, and a table of fields. The function adds your login details, removes empty values, and prints the response.
+- **To collect other details from Windows:** Use `Get-CimInstance` with another WMI class, as the script does with `Win32_ComputerSystem`.
+
+Refer to the [Device42 API documentation](https://api.device42.com/) for the endpoints and the fields that each endpoint accepts.
+
+## More Sample Scripts
+
+Device42 provides [sample scripts](https://github.com/device42/Device42-AutoDiscovery-Scripts) in Python for other systems, including Linux, Solaris, Puppet, and Active Directory. You can use them as a reference for the API calls that each type of discovery needs.
+
+:::note
+The sample scripts use Python 2 syntax and were last updated in 2018. To run them, you need Python 2, or IronPython 2.7 for the Windows scripts (`api-sample.py`, `ad-sample.py`, and `winservice.py`).
+:::
